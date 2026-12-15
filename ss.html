@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Rectangle Rotation Tool</title>
+    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/brython@3.11.0/brython.min.js"></script>
+    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/brython@3.11.0/brython_stdlib.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        canvas { border: 2px dashed red; margin-top: 10px; }
+        .section { margin-bottom: 20px; }
+        a { display: inline-block; margin-top: 5px; }
+    </style>
+</head>
+<body onload="brython()">
+
+    <h1>Rectangle Rotation Tool</h1>
+
+    <div class="section">
+        <h3>Rotate by Input Angle</h3>
+        <input type="number" id="angle" placeholder="Enter angle in degrees">
+        <button id="rotate_btn">Rotate Rectangle</button>
+        <button id="save_btn">Save Rotated Image</button>
+        <canvas id="canvas" width="400" height="400"></canvas>
+    </div>
+
+    <div class="section">
+        <h3>Upload Image with Rotated Rectangle</h3>
+        <input type="file" id="upload" accept="image/*">
+        <button id="detect_btn">Detect Rotation</button>
+        <canvas id="upload_canvas" width="400" height="400"></canvas>
+        <p id="detected_angle"></p>
+    </div>
+
+    <div class="section">
+        <h3>Generate Random Rotations</h3>
+        <button id="random_btn">Generate 100 Random Rotations</button>
+        <a id="download_csv" href="#" download="angles.csv">Download CSV</a>
+        <div id="random_status"></div>
+        <button id="test_error_btn">Test Detection Accuracy</button>
+        <p id="error_metrics"></p>
+    </div>
+
+<script type="text/python">
+from browser import document, window
+import math, random
+
+# Main canvas for manual rotation
+canvas = document["canvas"]
+ctx = canvas.getContext("2d")
+
+def draw_rectangle(angle=0, ctx_ref=ctx):
+    ctx_ref.clearRect(0, 0, 400, 400)
+    ctx_ref.save()
+    ctx_ref.translate(200, 200)
+    ctx_ref.rotate(math.radians(angle))
+    ctx_ref.fillStyle = "lightblue"
+    ctx_ref.fillRect(-100, -50, 200, 100)
+    ctx_ref.restore()
+
+def rotate_rect(ev):
+    try:
+        angle = float(document["angle"].value or 0)
+    except ValueError:
+        angle = 0
+    draw_rectangle(angle)
+
+document["rotate_btn"].bind("click", rotate_rect)
+
+def save_image(ev):
+    dataURL = canvas.toDataURL("image/png")
+    link = window.document.createElement("a")
+    link.href = dataURL
+    link.download = "rotated_rectangle.png"
+    link.click()
+
+document["save_btn"].bind("click", save_image)
+
+# Upload + detection
+upload_canvas = document["upload_canvas"]
+uctx = upload_canvas.getContext("2d")
+
+def detect_rotation(ev):
+    if len(document["upload"].files) == 0:
+        window.alert("Please upload an image first!")
+        return
+
+    file = document["upload"].files[0]
+    reader = window.FileReader.new()
+
+    def onload(e):
+        img = window.Image.new()
+
+        def onimgload(ev):
+            uctx.clearRect(0, 0, 400, 400)
+            uctx.drawImage(img, 0, 0, 400, 400)
+            img_data = uctx.getImageData(0, 0, 400, 400).data
+
+            # Collect non-white pixels
+            points = [(x,y) for y in range(0,400,2) for x in range(0,400,2)
+                      if img_data[(y*400+x)*4] < 240 or img_data[(y*400+x)*4+1] < 240 or img_data[(y*400+x)*4+2] < 240]
+
+            if len(points) < 2:
+                document["detected_angle"].text = "No rectangle detected."
+                return
+
+            # Find farthest points
+            max_dist, p1, p2 = 0, None, None
+            step = max(1, len(points)//500)
+            for i in range(0, len(points), step):
+                for j in range(i+1, len(points), step):
+                    dx = points[j][0]-points[i][0]
+                    dy = points[j][1]-points[i][1]
+                    dist = dx*dx + dy*dy
+                    if dist > max_dist:
+                        max_dist, p1, p2 = dist, points[i], points[j]
+
+            dx, dy = p2[0]-p1[0], p2[1]-p1[1]
+            angle = math.degrees(math.atan2(dy, dx))
+            if angle < 0:
+                angle += 360
+            document["detected_angle"].text = f"Detected rotation: {angle:.2f}°"
+
+        img.bind("load", onimgload)
+        img.src = e.target.result
+
+    reader.bind("load", onload)
+    reader.readAsDataURL(file)
+
+document["detect_btn"].bind("click", detect_rotation)
+
+# Generate random rotations and CSV
+def generate_random(ev):
+    angles = []
+    temp_canvas = window.document.createElement("canvas")
+    temp_canvas.width = 400
+    temp_canvas.height = 400
+    temp_ctx = temp_canvas.getContext("2d")
+
+    for i in range(100):
+        angle = random.randint(0, 359)
+        temp_ctx.clearRect(0, 0, 400, 400)
+        temp_ctx.save()
+        temp_ctx.translate(200, 200)
+        temp_ctx.rotate(math.radians(angle))
+        temp_ctx.fillStyle = "lightblue"
+        temp_ctx.fillRect(-100, -50, 200, 100)
+        temp_ctx.restore()
+        angles.append((f"rect_{i}.png", angle))
+
+    csv_data = "filename,angle\n" + "\n".join([f"{f},{a}" for f,a in angles])
+    blob = window.Blob.new([csv_data], {"type":"text/csv"})
+    url = window.URL.createObjectURL(blob)
+    link = document["download_csv"]
+    link.href = url
+    document["random_status"].text = "100 random rotations generated. CSV ready!"
+
+document["random_btn"].bind("click", generate_random)
+
+# Test detection accuracy
+def test_detection_accuracy(ev):
+    temp_canvas = window.document.createElement("canvas")
+    temp_canvas.width = 400
+    temp_canvas.height = 400
+    temp_ctx = temp_canvas.getContext("2d")
+
+    errors = []
+    for i in range(100):
+        true_angle = random.randint(0, 359)
+        temp_ctx.clearRect(0, 0, 400, 400)
+        temp_ctx.save()
+        temp_ctx.translate(200, 200)
+        temp_ctx.rotate(math.radians(true_angle))
+        temp_ctx.fillStyle = "lightblue"
+        temp_ctx.fillRect(-100, -50, 200, 100)
+        temp_ctx.restore()
+
+        img_data = temp_ctx.getImageData(0, 0, 400, 400).data
+        points = [(x,y) for y in range(0,400,2) for x in range(0,400,2)
+                  if img_data[(y*400+x)*4]<240 or img_data[(y*400+x)*4+1]<240 or img_data[(y*400+x)*4+2]<240]
+
+        if len(points) < 2:
+            continue
+
+        max_dist, p1, p2 = 0, None, None
+        step = max(1, len(points)//500)
+        for i in range(0, len(points), step):
+            for j in range(i+1, len(points), step):
+                dx = points[j][0]-points[i][0]
+                dy = points[j][1]-points[i][1]
+                dist = dx*dx + dy*dy
+                if dist > max_dist:
+                    max_dist, p1, p2 = dist, points[i], points[j]
+
+        dx, dy = p2[0]-p1[0], p2[1]-p1[1]
+        detected_angle = math.degrees(math.atan2(dy, dx))
+        if detected_angle < 0:
+            detected_angle += 360
+
+        error = min(abs(detected_angle-true_angle), 360-abs(detected_angle-true_angle))
+        errors.append(error)
+
+    if errors:
+        mae = sum(errors)/len(errors)
+        rmse = math.sqrt(sum(e**2 for e in errors)/len(errors))
+        document["error_metrics"].text = f"MAE: {mae:.2f}°, RMSE: {rmse:.2f}°"
+    else:
+        document["error_metrics"].text = "No valid detections."
+
+document["test_error_btn"].bind("click", test_detection_accuracy)
+
+# Initial draw
+draw_rectangle(0)
+</script>
+
+</body>
+</html>
